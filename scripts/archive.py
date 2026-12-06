@@ -2,11 +2,11 @@ import asyncio
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 import internetarchive
+import pyzipper
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 
@@ -31,14 +31,6 @@ def valid_identifier(value, label):
             f"{label} must be 3-100 characters: lowercase letters, numbers, dot, underscore, hyphen."
         )
     return value
-
-
-def get_7zip():
-    for candidate in ("7zz", "7z"):
-        path = shutil.which(candidate)
-        if path:
-            return path
-    raise RuntimeError("7-Zip executable was not found.")
 
 
 def message_filename(message):
@@ -85,16 +77,25 @@ def name_jobs(messages):
     return [("strategy game", messages[0]), ("strategy game lite", messages[1])]
 
 
-def make_zip(seven_zip, source, destination):
+def make_zip(source, destination):
     destination.unlink(missing_ok=True)
-    subprocess.run(
-        [
-            seven_zip, "a", "-tzip", "-mx=1", "-mem=AES256",
-            f"-p{PASSWORD}", str(destination), str(source),
-        ],
-        check=True,
-    )
-    subprocess.run([seven_zip, "t", f"-p{PASSWORD}", str(destination)], check=True)
+    with pyzipper.AESZipFile(
+        destination,
+        mode="w",
+        compression=pyzipper.ZIP_DEFLATED,
+        compresslevel=1,
+        encryption=pyzipper.WZ_AES,
+    ) as archive:
+        archive.setpassword(PASSWORD.encode("utf-8"))
+        archive.setencryption(pyzipper.WZ_AES, nbits=256)
+        archive.write(source, arcname=source.name)
+
+    with pyzipper.AESZipFile(destination, mode="r") as archive:
+        archive.setpassword(PASSWORD.encode("utf-8"))
+        bad_file = archive.testzip()
+        if bad_file is not None:
+            raise RuntimeError(f"ZIP integrity test failed at entry: {bad_file}")
+
     if not destination.is_file() or destination.stat().st_size == 0:
         raise RuntimeError(f"ZIP creation failed: {destination.name}")
 
@@ -137,7 +138,6 @@ async def main():
         raise RuntimeError("Internet Archive identifiers must be different.")
 
     WORK.mkdir(parents=True, exist_ok=True)
-    seven_zip = get_7zip()
     client = TelegramClient(StringSession(SESSION), API_ID, API_HASH)
 
     try:
@@ -173,8 +173,8 @@ async def main():
                     f"Size mismatch for {original}: {source.stat().st_size} != {expected_size}"
                 )
 
-            log(f"[{index}/2] Creating {archive.name}")
-            make_zip(seven_zip, source, archive)
+            log(f"[{index}/2] Creating {archive.name} with AES-256 ZIP encryption")
+            make_zip(source, archive)
 
             identifier = strategy_id if index == 1 else lite_id
             title = "strategy game" if index == 1 else "strategy game lite"
