@@ -40,12 +40,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install 7-Zip
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y 7zip || sudo apt-get install -y p7zip-full
-          command -v 7zz || command -v 7z
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
